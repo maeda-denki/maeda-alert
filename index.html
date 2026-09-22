@@ -59,6 +59,7 @@
     var PAGE_VER = '配布v9';   // エラー文言に載せて「どの版が動いているか」を見える化する
 
     // ▼ 直通知（Phase B）。★下の2つを貼ると有効になる（空のあいだは静かに無効＝従来どおり）
+    //   apiKey は Firebase の Web 用キー＝公開前提の識別子（秘密ではない）。Google Cloud で HTTP リファラー＋API の制限をかけて運用する（README「セキュリティ」参照）
     var FB_CONFIG = {
       apiKey: "AIzaSyDYj-b1qg_VBM2CsElt7gKnfnEAz-dni2o",
       authDomain: "maeda-alert.firebaseapp.com",

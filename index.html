@@ -34,8 +34,6 @@
   .pushOvCard .quit { margin-top:12px; background:none; border:none; color:#888; font-size:13px; text-decoration:underline; }
 </style>
 
-<!-- LIFF（LINEの中で開いたとき、LINEに「誰か」を教えてもらう仕組み） -->
-<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <!-- 直通知（Firebase Cloud Messaging）。設定が空のあいだは読み込むだけで何もしない -->
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js"></script>
@@ -55,8 +53,7 @@
   </div>
   <script>
     var GAS = 'https://script.google.com/macros/s/AKfycbwAt4xgxvFWBBYKj40G4EDq1wgG7fAdC7kmnjDAAvnskC9pfAHeJ0APDJe1E2790Ij3/exec';
-    var LIFF_ID = '2011265297-cgdkzrS4';
-    var PAGE_VER = '配布v9';   // エラー文言に載せて「どの版が動いているか」を見える化する
+    var PAGE_VER = '配布v10';   // エラー文言に載せて「どの版が動いているか」を見える化する（v10＝LINE の中で開く仕組みをやめた）
 
     // ▼ 直通知（Phase B）。★下の2つを貼ると有効になる（空のあいだは静かに無効＝従来どおり）
     //   apiKey は Firebase の Web 用キー＝公開前提の識別子（秘密ではない）。Google Cloud で HTTP リファラー＋API の制限をかけて運用する（README「セキュリティ」参照）
@@ -72,6 +69,16 @@
 
     function boot(extra) {
       var qs = location.search || '';
+      // 前に LINE へ流した古いリンク（LINE の中で開くリンク）から来たときは、LINE が元の引数（?cast= など）を
+      // liff.state に包んで渡してくる。配布v10 で LINE の部品をやめたので、ここで取り出して本体へ渡す（ほかの引数は捨てる）。
+      var ls = qs.match(/[?&]liff\.state=([^&]*)/);
+      if (ls) {
+        try {
+          var inner = decodeURIComponent(ls[1]);   // 例 '?cast=C20260924…'（前に / が付くこともある）
+          var qi = inner.indexOf('?');
+          qs = qi >= 0 ? inner.slice(qi) : '';
+        } catch (e) { qs = ''; }
+      }
       // 個人キー（?u=）はこのページ（安定した置き場）が覚える。
       // 素で開かれたとき（ホーム画面・🔄更新など）は覚えている鍵を添えて本体へ渡す（配布v9）。
       try {
@@ -92,17 +99,8 @@
     clearBadge_();
     document.addEventListener('visibilitychange', function () { if (!document.hidden) clearBadge_(); });
 
-    // LINEの中でLIFFとして開かれたときだけ、本人（LINEユーザーID）を本体へ渡す。
-    // それ以外（Safari・ホーム画面・LIFF未設定・失敗時）は従来どおり＝安全側。
-    if (LIFF_ID && window.liff) {
-      liff.init({ liffId: LIFF_ID }).then(function () {
-        var ctx = liff.getContext && liff.getContext();
-        var uid = (liff.isInClient() && ctx && ctx.userId) ? ctx.userId : '';
-        boot(uid ? ('luid=' + encodeURIComponent(uid)) : '');
-      }).catch(function () { boot(''); });
-    } else {
-      boot('');
-    }
+    // 本体を開く（配布v10：LINE の中で本人を教えてもらう仕組みはやめた。本人は ?u= の鍵か、このページが覚えた鍵で分かる）
+    boot('');
 
     // ─── 直通知の受付（アプリ本体からの橋渡し）───
     // 通知の許可と宛先（トークン）取得は、このページの持ち場（本体はGoogleのドメインのため不可）。

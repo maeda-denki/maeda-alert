@@ -3,12 +3,13 @@
    ▼2026-08-26 自前実装に全面書き換え（依存ゼロ）
      理由：Firebase v10のcompat部品は中でwindowを参照しており、Service Workerでは
      評価した瞬間に落ちる（「CORS-cross-origin」等の誤表示の正体）。部品を読まなければ
-     この問題ごと消える。通知の表示とタップ処理は下の素のWeb Push APIで足りる。 */
+     この問題ごと消える。通知の表示とタップ処理は下の素のWeb Push APIで足りる。
+   ▼v6（2026-09-24）通知の札（tag）を GAS から受け取る＝続けて来た地震・津波・SOS の通知が消えない */
 
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 
-// 通知が届いたら表示する（GAS側は notification{title,body} と data.link を入れて送る）
+// 通知が届いたら表示する（GAS側は notification{title,body} と data.link・data.tag を入れて送る）
 self.addEventListener('push', function (e) {
   var p = {};
   try { p = e.data ? e.data.json() : {}; } catch (err) {}
@@ -19,7 +20,9 @@ self.addEventListener('push', function (e) {
     body: n.body || d.body || '',
     icon: n.icon || './icon-192.png',
     badge: './icon-192.png',
-    tag: 'maeda-alert',            // 同時多発時は最新1件にまとめる（音は毎回鳴る）
+    // 通知の札（v6）：同じ札の通知だけ置き換える。GAS が決める＝発報（安否確認など）は発報ごと、
+    // それ以外は1回ごとに別の札（地震→津波・SOS が続いても前の通知が消えない）。札が無い古い送り方は今までどおり1件にまとめる
+    tag: (typeof d.tag === 'string' && d.tag) ? d.tag.slice(0, 64) : 'maeda-alert',
     renotify: true,
     data: { link: d.link || (p.fcmOptions && p.fcmOptions.link) || './' }
   };

@@ -53,7 +53,7 @@
   </div>
   <script>
     var GAS = 'https://script.google.com/macros/s/AKfycbwAt4xgxvFWBBYKj40G4EDq1wgG7fAdC7kmnjDAAvnskC9pfAHeJ0APDJe1E2790Ij3/exec';
-    var PAGE_VER = '配布v10';   // エラー文言に載せて「どの版が動いているか」を見える化する（v10＝LINE の中で開く仕組みをやめた）
+    var PAGE_VER = '配布v11';   // エラー文言に載せて「どの版が動いているか」を見える化する（v10＝LINE の中で開く仕組みをやめた／v11＝伝言の受け口で相手を確かめる）
 
     // ▼ 直通知（Phase B）。★下の2つを貼ると有効になる（空のあいだは静かに無効＝従来どおり）
     //   apiKey は Firebase の Web 用キー＝公開前提の識別子（秘密ではない）。Google Cloud で HTTP リファラー＋API の制限をかけて運用する（README「セキュリティ」参照）
@@ -123,7 +123,7 @@
     // 宛先（トークン）の発行。どの段階で失敗しても必ず返事を返す（返さないと本体が「設定中…」のまま止まる）
     function fetchPushToken_(app) {
       var done = false;
-      var send = function (msg) { if (done) return; done = true; app.postMessage(msg, '*'); };
+      var send = function (msg) { if (done) return; done = true; app.send(msg); };
       var stage = '裏方の準備';
       setTimeout(function () { send({ maedaPush: 'error', reason: 'timeout' }); }, 25000);
       // 起動時の登録が失敗していても、ここでもう一度登録し直す（.readyは失敗時に永久に待つため使わない）
@@ -154,34 +154,67 @@
       if (ovTimer) clearTimeout(ovTimer);
       ovTimer = setTimeout(function () {
         var a = ovApp; hidePushOv_();
-        if (a) a.postMessage({ maedaPush: 'error', reason: 'timeout' }, '*');
+        if (a) a.send({ maedaPush: 'error', reason: 'timeout' });
       }, 50000);
     }
     document.getElementById('pushOvQuit').onclick = function () {
       var a = ovApp; hidePushOv_();
-      if (a) a.postMessage({ maedaPush: 'error', reason: 'cancel' }, '*');
+      if (a) a.send({ maedaPush: 'error', reason: 'cancel' });
     };
     document.getElementById('pushOvGo').onclick = function () {
       var a = ovApp; hidePushOv_();
       if (!a) return;
       Promise.resolve().then(function () { return Notification.requestPermission(); }).then(function (p) {
-        if (p !== 'granted') { a.postMessage({ maedaPush: 'error', reason: 'denied' }, '*'); return; }
+        if (p !== 'granted') { a.send({ maedaPush: 'error', reason: 'denied' }); return; }
         fetchPushToken_(a);
       }).catch(function (e) {
-        a.postMessage({ maedaPush: 'error', reason: '許可で失敗(' + PAGE_VER + '): ' + String(e && e.message || e).slice(0, 100) }, '*');
+        a.send({ maedaPush: 'error', reason: '許可で失敗(' + PAGE_VER + '): ' + String(e && e.message || e).slice(0, 100) });
       });
     };
+
+    // ─── 伝言の受け口の番（点検 2026-12-05・配布v11）───
+    // 前は、maedaPush と書いた伝言なら、どの窓から来ても返事をした（通知の許可の状態と、通知の宛先を、相手を選ばない '*' で返した）。
+    // このページを window.open で開いたサイトや、枠の中に入れたサイトが、宛先を読めた。
+    // 返事をするのは、次の3つがそろった時だけにする。返事は '*' でなく、確かめた相手の origin だけへ返す。
+    //   ① このページが、いちばん外側で開かれている（ほかのサイトの枠の中では答えない）
+    //   ② 送り元が、このページが開いた本体の枠（#app）か、その中の枠（開いた元の窓・外側の窓は当てはまらない）
+    //   ③ 送り元の origin が、本体（Google Apps Script）の物
+    //      本体の画面は script.google.com の枠の中の、…googleusercontent.com の枠で動く（頭の英数字は Google が決める）
+    var GAS_ORIGIN_RE = /^https:\/\/(script\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/i;
+    function gasOrigin_(origin) { return GAS_ORIGIN_RE.test(String(origin || '')); }
+    // 送り元の窓から外側へたどって、本体の枠（#app）に着くか（着く前にいちばん外側まで来たら、ほかの窓）
+    function fromAppFrame_(src) {
+      try {
+        var appWin = document.getElementById('app').contentWindow;
+        for (var w = src, i = 0; w && appWin && i < 6; i++) {
+          if (w === appWin) return true;
+          if (w === w.parent) return false;
+          w = w.parent;
+        }
+      } catch (e) {}
+      return false;
+    }
+    var bridgeWarned = false;
+    function bridgeRefuse_(why, ev) {
+      if (bridgeWarned) return;
+      bridgeWarned = true;   // 理由は console に1回だけ（本番で🔔の登録が止まった時の手がかり）
+      try { console.warn('maedaPush(' + PAGE_VER + '): 伝言を断りました（' + why + '／届いた origin＝' + ev.origin + '）'); } catch (e) {}
+    }
 
     window.addEventListener('message', function (ev) {
       var d = ev.data || {};
       if (!d || !d.maedaPush) return;
-      // 返事は「訊いてきた枠」へ（本体はGoogleのラッパー枠の中の孫にあたるため、子宛てでは届かない）
-      var app = ev.source || document.getElementById('app').contentWindow;
-      if (d.maedaPush === 'query') { app.postMessage(pushStatusMsg(), '*'); return; }
+      if (window.top !== window.self) { bridgeRefuse_('このページが、ほかのページの枠の中で開かれています', ev); return; }
+      if (!ev.source || !fromAppFrame_(ev.source)) { bridgeRefuse_('本体の枠の外から来ました', ev); return; }
+      if (!gasOrigin_(ev.origin)) { bridgeRefuse_('本体の origin ではありません', ev); return; }
+      // 返事は「訊いてきた枠」へ（本体はGoogleのラッパー枠の中の孫にあたるため、子宛てでは届かない）。宛先の origin は、確かめた物に決める
+      var srcWin = ev.source, srcOrigin = ev.origin;
+      var app = { send: function (msg) { try { srcWin.postMessage(msg, srcOrigin); } catch (e) {} } };
+      if (d.maedaPush === 'query') { app.send(pushStatusMsg()); return; }
       if (d.maedaPush === 'subscribe') {
-        if (!pushSupported()) { app.postMessage({ maedaPush: 'error', reason: 'unsupported' }, '*'); return; }
+        if (!pushSupported()) { app.send({ maedaPush: 'error', reason: 'unsupported' }); return; }
         if (Notification.permission === 'granted') { fetchPushToken_(app); return; }   // 許可済みなら即発行
-        if (Notification.permission === 'denied') { app.postMessage({ maedaPush: 'error', reason: 'denied' }, '*'); return; }
+        if (Notification.permission === 'denied') { app.send({ maedaPush: 'error', reason: 'denied' }); return; }
         showPushOv_(app);
       }
     });
